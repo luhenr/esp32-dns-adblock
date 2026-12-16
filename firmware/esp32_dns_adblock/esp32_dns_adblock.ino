@@ -13,6 +13,11 @@
 // 1 min depois de ligar e a cada BLOCKLIST_UPDATE_HOURS horas, e também pelo
 // botão "Atualizar lista agora" da página de status.
 //
+// Painel: a página "/" é só uma casca que carrega o visual (app.js/app.css) de
+// DASHBOARD_URL (ex.: GitHub Pages). O visual muda com um push no GitHub, sem
+// regravar a placa. Os números vêm de /api/stats (JSON). "/simple" é a página
+// simples embutida, usada também se o painel não carregar.
+//
 // Requer: Arduino IDE 2.x + pacote "esp32" da Espressif 3.x.
 // O arquivo partitions.csv desta pasta é usado automaticamente.
 
@@ -41,6 +46,9 @@
 #endif
 #ifndef STATUS_REFRESH_SECONDS
   #define STATUS_REFRESH_SECONDS 10
+#endif
+#ifndef DASHBOARD_URL
+  #define DASHBOARD_URL ""   // vazio = só a página simples
 #endif
 
 using namespace adblock;
@@ -312,14 +320,14 @@ static String ago(uint32_t t) {
   return String(s / 3600) + " h atr&aacute;s";
 }
 
-static void handleRoot() {
+static void handleSimple() {
   const Stats& s = dns.stats;
   uint32_t up = millis() / 1000;
   float pct = s.queries ? 100.0f * s.blocked / s.queries : 0;
   String h;
   h.reserve(4608);
   h += F("<!doctype html><html lang=pt-br><meta charset=utf-8><meta name=viewport content='width=device-width'>");
-  h += "<meta http-equiv=refresh content=" + String(STATUS_REFRESH_SECONDS) + ">";
+  h += "<meta http-equiv=refresh content=" + String(STATUS_REFRESH_SECONDS) + ";url=/simple>";
   h += F("<title>ESP32 Adblock</title>"
          "<style>body{font-family:system-ui;margin:16px;max-width:640px}td{padding:2px 10px}"
          "code{font-size:13px}.b{display:inline-block;padding:8px 14px;margin:4px 4px 0 0;border:1px solid #888;border-radius:6px;text-decoration:none;color:inherit}</style>"
@@ -334,8 +342,9 @@ static void handleRoot() {
   h += "<tr><td>Upstream<td>" + ipStr(dns.upstreamAddr(dns.activeUpstream()));
   h += "<tr><td>Mem&oacute;ria livre<td>" + String(ESP.getFreeHeap() / 1024) + " KB";
   h += "<tr><td>Ligado h&aacute;<td>" + String(up / 3600) + "h " + String((up / 60) % 60) + "min</table>";
-  h += F("<p><a class=b href='/pause?min=5'>Pausar 5 min</a><a class=b href='/pause?min=60'>Pausar 1 h</a>"
-         "<a class=b href='/resume'>Retomar</a><a class=b href='/update-list'>Atualizar lista agora</a></p>"
+  h += F("<p><a class=b href='/pause?min=5&back=/simple'>Pausar 5 min</a><a class=b href='/pause?min=60&back=/simple'>Pausar 1 h</a>"
+         "<a class=b href='/resume?back=/simple'>Retomar</a><a class=b href='/update-list?back=/simple'>Atualizar lista agora</a>"
+         "<a class=b href='/'>Painel completo</a></p>"
          "<h3>&Uacute;ltimos bloqueados</h3><code>");
   static char rec[DnsServer::RECENT][MAX_NAME + 1];
   int n = dns.recentBlocked(rec, DnsServer::RECENT);
@@ -345,7 +354,70 @@ static void handleRoot() {
   web.send(200, "text/html; charset=utf-8", h);
 }
 
-static void redirectHome() { web.sendHeader("Location", "/"); web.send(303); }
+static void redirectHome() {
+  // volta para a página de onde veio o clique (painel ou página simples)
+  String back = web.hasArg("back") ? web.arg("back") : String("/");
+  if (!back.startsWith("/")) back = "/";
+  web.sendHeader("Location", back);
+  web.send(303);
+}
+
+// Página "/": casca mínima que carrega o painel hospedado fora do ESP32.
+static void handleRoot() {
+  if (strlen(DASHBOARD_URL) == 0) { handleSimple(); return; }
+  String base = DASHBOARD_URL;
+  while (base.endsWith("/")) base.remove(base.length() - 1);
+  String h;
+  h.reserve(900);
+  h += F("<!doctype html><html lang=pt-br><head><meta charset=utf-8>"
+         "<meta name=viewport content='width=device-width,initial-scale=1'>"
+         "<title>ESP32 Adblock</title>");
+  h += "<link rel=stylesheet href='" + base + "/app.css'>";
+  h += F("</head><body><div id=app><p style='font-family:system-ui;padding:24px'>Carregando o painel&hellip; "
+         "Se demorar, use a <a href='/simple'>p&aacute;gina simples</a>.</p></div>");
+  h += "<script src='" + base + "/app.js' onerror=\"location.replace('/simple')\"></script>";
+  h += F("</body></html>");
+  web.send(200, "text/html; charset=utf-8", h);
+}
+
+// /api/stats: todos os números em JSON (o painel consulta a cada poucos segundos).
+static Metrics snap;  // cópia das métricas (fora da pilha: ~8 KB)
+static void handleApiStats() {
+  dns.snapshotMetrics(snap);
+  const Stats& s = dns.stats;
+  uint32_t nowMs = millis();
+  uint32_t ep = (uint32_t)time(nullptr);
+  bool clockOk = ep > 1700000000u;
+  String o;
+  o.reserve(9000);
+  o += "{\"v\":1,\"uptime_s\":"; jsonNum(o, nowMs / 1000);
+  o += ",\"time\":"; jsonNum(o, clockOk ? ep : 0);
+  o += ",\"heap_kb\":"; jsonNum(o, ESP.getFreeHeap() / 1024);
+  o += ",\"paused\":"; o += dns.paused() ? "true" : "false";
+  o += ",\"paused_left_s\":"; jsonNum(o, dns.paused() ? (dns.pausedUntil - nowMs) / 1000 : 0);
+  o += ",\"upstream\":"; jsonStr(o, ipStr(dns.upstreamAddr(dns.activeUpstream())).c_str());
+  o += ",\"list\":{\"domains\":"; jsonNum(o, dns.block.n);
+  o += ",\"status\":"; jsonStr(o, blobStatus);
+  o += "},\"update\":{\"status\":"; jsonStr(o, updStatus);
+  o += ",\"ago_s\":"; jsonNum(o, lastUpdMs ? (double)((nowMs - lastUpdMs) / 1000) : -1);
+  o += ",\"enabled\":"; o += strlen(BLOCKLIST_URL) ? "true" : "false";
+  o += "},\"totals\":{\"queries\":"; jsonNum(o, s.queries);
+  o += ",\"blocked\":"; jsonNum(o, s.blocked);
+  o += ",\"forwarded\":"; jsonNum(o, s.forwarded);
+  o += ",\"answered\":"; jsonNum(o, s.answered);
+  o += ",\"timeouts\":"; jsonNum(o, s.timeouts);
+  o += ",\"malformed\":"; jsonNum(o, s.malformed);
+  o += "},";
+  appendMetricsJson(o, snap, nowMs, clockOk ? ep : 0);
+  o += ",\"recent\":[";
+  static char rec[DnsServer::RECENT][MAX_NAME + 1];
+  int n = dns.recentBlocked(rec, DnsServer::RECENT);
+  for (int i = 0; i < n; i++) { if (i) o += ","; jsonStr(o, rec[i]); }
+  o += "]}";
+  web.sendHeader("Cache-Control", "no-store");
+  web.sendHeader("Access-Control-Allow-Origin", "*");
+  web.send(200, "application/json", o);
+}
 
 // ---------------------------------------------------------------------------
 static void dnsTask(void*) {
@@ -366,6 +438,8 @@ void setup() {
   dns.setUpstreams((uint32_t)IPAddress(UPSTREAM_PRIMARY), (uint32_t)IPAddress(UPSTREAM_SECONDARY));
 
   startNetwork();
+  // Relógio (para o gráfico por hora). Horário de Brasília, sem horário de verão.
+  configTzTime("<-03>3", "a.st1.ntp.br", "pool.ntp.org");
 
   if (!dns.begin(53)) {
     Serial.println("ERRO: nao consegui abrir a porta 53. Reiniciando em 5 s.");
@@ -376,6 +450,8 @@ void setup() {
   xTaskCreatePinnedToCore(dnsTask, "dns", 8192, nullptr, 5, nullptr, 1);
 
   web.on("/", handleRoot);
+  web.on("/simple", handleSimple);
+  web.on("/api/stats", handleApiStats);
   web.on("/pause", [] {
     uint32_t min = web.hasArg("min") ? web.arg("min").toInt() : 5;
     if (min < 1) min = 1;

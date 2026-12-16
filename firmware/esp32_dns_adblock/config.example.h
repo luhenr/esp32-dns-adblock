@@ -32,6 +32,12 @@
 #define BLOCKLIST_URL "https://raw.githubusercontent.com/SEU_USUARIO/esp32-dns-adblock/blocklist/blocklist.bin"
 #define BLOCKLIST_UPDATE_HOURS 24  // de quanto em quanto tempo verificar
 
+// ---- Painel bonito (GitHub Pages) -------------------------------------------
+// Endereço onde estão app.js e app.css (pasta docs/ do repositório). Vazio = só
+// a página simples. Mudou o visual? Dê push: não precisa regravar a placa.
+#define DASHBOARD_URL "https://SEU_USUARIO.github.io/esp32-dns-adblock"
+
+
 // ---- Lista de liberação (allowlist) -----------------------------------------
 // Domínios que NUNCA serão bloqueados, mesmo que estejam na lista.
 // Vale também para os subdomínios (liberar "exemplo.com" libera "a.exemplo.com").

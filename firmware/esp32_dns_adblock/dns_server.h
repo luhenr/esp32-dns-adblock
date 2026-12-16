@@ -5,7 +5,9 @@
 // Usa a API de sockets BSD: no ESP32 vem do lwIP; no PC (testes) do sistema.
 #pragma once
 #include "dns_core.h"
+#include "metrics.h"
 #include <algorithm>
+#include <time.h>
 
 #ifdef ARDUINO
   #include <Arduino.h>
@@ -14,6 +16,7 @@
   #include <freertos/FreeRTOS.h>
   static inline uint32_t adb_now_ms() { return millis(); }
   static inline uint32_t adb_rand() { return esp_random(); }
+  static inline uint32_t adb_epoch() { return (uint32_t)time(nullptr); }
   #define ADB_LOCK_T portMUX_TYPE
   #define ADB_LOCK_INIT portMUX_INITIALIZER_UNLOCKED
   #define ADB_LOCK(m) portENTER_CRITICAL(&(m))
@@ -31,6 +34,7 @@
     return (uint32_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
   }
   static inline uint32_t adb_rand() { static std::mt19937 g(12345); return g(); }
+  static inline uint32_t adb_epoch() { return (uint32_t)time(nullptr); }
   #define ADB_LOCK_T int
   #define ADB_LOCK_INIT 0
   #define ADB_LOCK(m) (void)(m)
@@ -109,6 +113,14 @@ class DnsServer {
   void pauseFor(uint32_t ms) { pausedUntil = (adb_now_ms() + ms) | 1; }
   void resume() { pausedUntil = 0; }
 
+  // Copia as métricas de forma consistente (cópia rápida sob trava; o JSON é
+  // montado depois, fora da trava, para não atrasar as consultas).
+  void snapshotMetrics(Metrics& out) {
+    ADB_LOCK(lock_);
+    out = metrics_;
+    ADB_UNLOCK(lock_);
+  }
+
   // Copia os últimos bloqueados (mais recente primeiro). Retorna a quantidade.
   int recentBlocked(char out[][MAX_NAME + 1], int max) {
     int n = 0;
@@ -140,10 +152,11 @@ class DnsServer {
   char recent_[RECENT][MAX_NAME + 1] = {};
   int recentHead_ = 0;
   ADB_LOCK_T lock_ = ADB_LOCK_INIT;
+  Metrics metrics_;
 
   void remember(const Question& q) {
     ADB_LOCK(lock_);
-    memcpy(recent_[recentHead_], q.name, q.nameLen + 1);
+    sanitizeName(q.name, q.nameLen, recent_[recentHead_], sizeof(recent_[0]));
     recentHead_ = (recentHead_ + 1) % RECENT;
     ADB_UNLOCK(lock_);
   }
@@ -160,6 +173,12 @@ class DnsServer {
     bool isBlocked = !paused() && q.nameLen > 0 &&
                      !suffixMatch(q.name, q.nameLen, allow) &&
                      suffixMatch(q.name, q.nameLen, block);
+    {
+      uint32_t ep = adb_epoch(), now = adb_now_ms();
+      ADB_LOCK(lock_);
+      metrics_.record(from.sin_addr.s_addr, q.name, q.nameLen, q.qtype, isBlocked, ep, now);
+      ADB_UNLOCK(lock_);
+    }
     if (isBlocked) {
       size_t m = buildBlocked(buf_, q, blockedTtl, out_, sizeof(out_));
       if (m) sendto(srv_, out_, m, 0, (sockaddr*)&from, fl);
@@ -211,6 +230,12 @@ class DnsServer {
     sendto(srv_, buf_, n, 0, (sockaddr*)&sl.client, sizeof(sl.client));
     sl.used = false;
     stats.answered++;
+    {
+      uint32_t lat = adb_now_ms() - sl.t0;
+      ADB_LOCK(lock_);
+      metrics_.answered(lat);
+      ADB_UNLOCK(lock_);
+    }
     consecutiveTimeouts_ = 0;
   }
 

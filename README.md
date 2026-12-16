@@ -134,6 +134,37 @@ Observações:
   **Tools → Partition Scheme → Huge APP**. Isso só muda o limite do aviso; o
   `partitions.csv` da pasta continua valendo.
 
+## 4c. Painel (visual hospedado no GitHub Pages)
+
+A página `http://192.168.0.250/` é só uma "casca" que carrega o visual (`docs/app.js`,
+`docs/app.css` e `docs/categories.js`) do GitHub Pages. Os números vêm do ESP32 em
+`/api/stats` (JSON). Para mudar o visual, edite os arquivos de `docs/` e dê push:
+o ESP32 passa a carregar a versão nova (o cache do GitHub pode levar ~10 min).
+**Não é preciso regravar a placa.**
+
+O painel mostra: consultas e bloqueios por hora (últimas 24 h), o que foi
+bloqueado por tipo (anúncios, rastreamento, telemetria...) e por empresa, os
+aparelhos (com nomes que você dá, salvos no navegador), os domínios mais
+bloqueados e mais acessados, e os últimos bloqueados.
+
+**Ativar (uma vez):**
+1. No GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch**,
+   branch **main**, pasta **/docs**, Save. Em ~1 min o endereço
+   `https://SEU_USUARIO.github.io/esp32-dns-adblock/` mostra o painel com dados de demonstração.
+2. No `config.h`: `#define DASHBOARD_URL "https://SEU_USUARIO.github.io/esp32-dns-adblock"`.
+3. Grave o firmware (com o cabo, uma última vez).
+
+Observações:
+- As categorias ficam em `docs/categories.js`: cada regra é `[sufixo, empresa, tipo]`.
+- Os tipos e empresas são calculados sobre os 40 domínios mais bloqueados
+  (contagem aproximada pelo algoritmo Space-Saving, com memória fixa de ~8 KB no ESP32).
+- Só entram as consultas que passam pelo ESP32 (IPv4). As que vão pelo IPv6 para o
+  AdGuard também são bloqueadas, mas não aparecem aqui.
+- Os dados ficam na memória do ESP32 e zeram quando ele reinicia.
+- Sem internet ou sem o GitHub, a página cai para `/simple`, a página embutida.
+- O gráfico por hora aparece depois que o ESP32 acerta o relógio pela internet (NTP),
+  alguns segundos após ligar.
+
 ## 5. Fazer os aparelhos usarem o ESP32
 
 ### Opção A: no roteador (vale para todos os aparelhos de uma vez)
@@ -210,7 +241,8 @@ Para o YouTube no PC, use uma extensão no navegador (ex.: uBlock Origin) junto 
 
 Arquivos:
 ```
-firmware/esp32_dns_adblock/  esp32_dns_adblock.ino  config.h (local)  config.example.h  dns_core.h  dns_server.h  partitions.csv
+firmware/esp32_dns_adblock/  esp32_dns_adblock.ino  config.h (local)  config.example.h  dns_core.h  dns_server.h  metrics.h  partitions.csv
+docs/                        app.js  app.css  categories.js  index.html  demo.js (painel no GitHub Pages)
 .github/workflows/           blocklist.yml (gera a lista todo dia)
 tools/                       build_blocklist.py  allowlist.txt
 tests/                       testes no PC (mesmo código do servidor, via UDP de verdade)

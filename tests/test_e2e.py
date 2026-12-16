@@ -29,7 +29,7 @@ def upstream():
 threading.Thread(target=upstream, daemon=True).start()
 
 PORT = 5353
-srv = subprocess.Popen([os.path.join(HERE, "host_server"), BLOB, str(PORT), str(UP), "allowed.doubleclick.net"],
+srv = subprocess.Popen([os.path.join(HERE, "host_server"), BLOB, str(PORT), str(UP), "9000", "allowed.doubleclick.net"],
                        stdout=subprocess.PIPE, text=True)
 print("servidor:", srv.stdout.readline().strip())
 time.sleep(0.2)
@@ -76,5 +76,20 @@ try: dns.query.udp(q, "127.0.0.1", port=PORT, timeout=1); print("??")
 except dns.exception.Timeout: pass
 assert ips(ask("doubleclick.net")) == ["0.0.0.0"]
 print("lixo/timeout: ok")
-time.sleep(4.5)
-srv.terminate(); print(srv.communicate()[0].strip())
+# 6) nome com bytes estranhos não quebra o JSON
+q = dns.message.make_query(dns.name.Name([b'ads"<x>\\\x01', b'doubleclick', b'net', b'']), "A")
+r = dns.query.udp(q, "127.0.0.1", port=PORT, timeout=3)
+out = srv.communicate()[0]
+print([l for l in out.splitlines() if l.startswith("stats")][0])
+import json
+js = json.loads([l for l in out.splitlines() if l.startswith("JSON ")][0][5:])
+assert js["qtypes"]["A"] > 200 and js["qtypes"]["AAAA"] >= 1 and js["qtypes"]["HTTPS"] >= 1, js["qtypes"]
+assert js["clients"] and js["clients"][0]["ip"] == "127.0.0.1", js["clients"]
+assert len(js["hours"]) == 24 and js["hours"][-1]["q"] > 200, js["hours"][-1]
+tb = {e["d"]: e["n"] for e in js["top_blocked"]}
+assert tb.get("doubleclick.net", 0) >= 4, tb
+assert any("?" in d for d in tb), "nome sanitizado ausente: %r" % tb
+assert all(set(d) <= set("abcdefghijklmnopqrstuvwxyz0123456789.-_*?~") for d in tb)
+assert js["latency_ms"]["n"] > 200 and js["latency_ms"]["max"] >= 400, js["latency_ms"]
+print("métricas/JSON: ok", json.dumps({k: js[k] for k in ("qtypes", "latency_ms")}))
+print("top bloqueados:", js["top_blocked"][:4])
