@@ -14,7 +14,7 @@ permissions:
 env:
   # Listas a combinar (atalhos do build_blocklist.py, URLs ou arquivos do repositório).
   # Ex.: "hagezi-pro stevenblack" para bloquear também o doubleclick.net inteiro.
-  LISTS: "hagezi-pro"
+  LISTS: "hagezi-pro https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt"
 
 jobs:
   build:
