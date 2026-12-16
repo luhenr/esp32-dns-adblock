@@ -128,12 +128,21 @@ static bool mapBlocklist() {
 // ---------------------------------------------------------------------------
 // Atualização da lista pelo Wi-Fi
 // ---------------------------------------------------------------------------
-static bool readExact(Stream* s, uint8_t* buf, size_t n) {
+// Lê exatamente n bytes. Espera os dados chegarem (available) antes de ler:
+// no cliente TLS do core, read()/readBytes() devolvem erro na hora se ainda não
+// há dados decifrados, em vez de esperar.
+static bool readExact(WiFiClient* c, uint8_t* buf, size_t n, uint32_t timeoutMs = 20000) {
   size_t got = 0;
+  uint32_t t0 = millis();
   while (got < n) {
-    size_t r = s->readBytes(buf + got, n - got);
-    if (r == 0) return false;  // estourou o timeout do stream
-    got += r;
+    int a = c->available();
+    if (a > 0) {
+      int r = c->read(buf + got, std::min((size_t)a, n - got));
+      if (r > 0) { got += r; t0 = millis(); continue; }
+    }
+    if (!c->connected() && c->available() <= 0) return false;  // conexão encerrada
+    if (millis() - t0 > timeoutMs) return false;                // sem dados há 20 s
+    delay(2);
   }
   return true;
 }
@@ -184,8 +193,8 @@ static void updateBlocklist(bool force) {
     http.end(); prefs.end(); return;
   }
 
-  Stream* s = http.getStreamPtr();
-  s->setTimeout(20000);
+  WiFiClient* s = http.getStreamPtr();
+  if (!s) { setUpd("conexao fechada antes do download"); http.end(); prefs.end(); return; }
   uint8_t hdr[BLOB_HEADER];
   uint32_t magic, ver, n;
   if (!readExact(s, hdr, sizeof(hdr))) { setUpd("download interrompido no cabecalho"); http.end(); prefs.end(); return; }
