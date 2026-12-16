@@ -1,0 +1,8 @@
+# Layout para ESP32 com 4 MB de flash (DevKit V1/WROOM-32, WT32-ETH01, C3...)
+# Mesmo padrão do esquema "Huge APP" da Arduino (nvs + otadata + app0), com a
+# partição da lista no lugar do SPIFFS. A lista continua em 0x190000.
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x5000,
+otadata,   data, ota,     0xe000,   0x2000,
+app0,      app,  ota_0,   0x10000,  0x180000,
+blocklist, data, 0x40,    0x190000, 0x270000,

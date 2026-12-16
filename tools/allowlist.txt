@@ -1,0 +1,9 @@
+# Domínios que nunca devem ser bloqueados (um por linha).
+# São removidos da lista ao gerar o blocklist.bin.
+# Se um domínio-PAI dele continuar na lista, o script avisa: nesse caso
+# coloque o domínio também na ALLOWLIST do config.h (que vale para subdomínios).
+#
+# Exemplos comuns (descomente se precisar):
+# s.youtube.com
+# clients4.google.com
+# connectivitycheck.gstatic.com

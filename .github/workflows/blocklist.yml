@@ -1,0 +1,45 @@
+# Gera o blocklist.bin todo dia e publica no branch "blocklist".
+# O ESP32 baixa de:
+#   https://raw.githubusercontent.com/<usuario>/<repositorio>/blocklist/blocklist.bin
+name: Atualizar blocklist
+
+on:
+  schedule:
+    - cron: "17 7 * * *"   # todo dia às 07:17 UTC (04:17 em Brasília)
+  workflow_dispatch:       # botão "Run workflow" na aba Actions
+
+permissions:
+  contents: write
+
+env:
+  # Listas a combinar (atalhos do build_blocklist.py, URLs ou arquivos do repositório).
+  # Ex.: "hagezi-pro stevenblack" para bloquear também o doubleclick.net inteiro.
+  LISTS: "hagezi-pro"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gerar blocklist.bin
+        run: |
+          args=""
+          for l in $LISTS; do args="$args --list $l"; done
+          python tools/build_blocklist.py $args --out "$RUNNER_TEMP/blocklist.bin"
+
+      - name: Publicar no branch "blocklist" (sempre 1 commit só, sem histórico)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir "$RUNNER_TEMP/pub" && cd "$RUNNER_TEMP/pub"
+          git init -q -b blocklist
+          cp "$RUNNER_TEMP/blocklist.bin" .
+          git add blocklist.bin
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" \
+              commit -qm "blocklist $(date -u +%Y-%m-%d)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" blocklist

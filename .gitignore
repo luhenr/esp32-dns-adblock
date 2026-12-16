@@ -1,0 +1,7 @@
+# Configuração local com senha do Wi-Fi: nunca publicar
+firmware/esp32_dns_adblock/config.h
+# Arquivos gerados
+tools/blocklist.bin
+__pycache__/
+tests/host_server
+tests/hash_check
